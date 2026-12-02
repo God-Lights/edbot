@@ -256,3 +256,95 @@ final class ApiTests: XCTestCase {
         XCTAssertNotEqual(local, "game-session-token")
     }
 }
+
+/// 앞의 failures 번은 오류를 던지고, 그다음부터 responses 를 차례로 돌려주는 가짜 전송 (브라우저에 다녀온 뒤 끊긴 연결 흉내)
+final class FlakyHTTP: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private let failures: Int
+    private let error: Error
+    private let responses: [(String, Int)]
+
+    init(failures: Int, error: Error = URLError(.networkConnectionLost), responses: [(String, Int)]) {
+        self.failures = failures
+        self.error = error
+        self.responses = responses
+    }
+
+    var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls }
+
+    func send(_ request: URLRequest) async throws -> (data: Data, status: Int) {
+        lock.lock()
+        calls += 1
+        let n = calls
+        lock.unlock()
+        if n <= failures { throw error }
+        let (body, status) = responses[min(n - failures - 1, responses.count - 1)]
+        return (Data(body.utf8), status)
+    }
+}
+
+final class LoginWaitTests: XCTestCase {
+    let base = URL(string: "https://x.test")!
+    let approved = (#"{"status":"approved","token":"tok","user":{"id":"u-1","username":"ed","nickname":"에드","emailVerified":true}}"#, 200)
+    let pending = (#"{"status":"pending"}"#, 202)
+
+    func waitLogin(_ http: HTTPTransport, maxFailures: Int = 30) async throws -> LoginPoll {
+        try await AuthClient(baseURL: base, http: http).waitForApproval(loginId: "abc", timeout: 600, interval: 0, maxFailures: maxFailures, sleep: { _ in })
+    }
+
+    /// 사용자가 보고한 일: 브라우저에서 승인하고 돌아오면 첫 요청이 "network connection was lost" 로 실패한다
+    func testRetriesAfterConnectionLostThenApproves() async throws {
+        let http = FlakyHTTP(failures: 2, responses: [pending, approved])
+        let result = try await waitLogin(http)
+        guard case let .approved(token, user) = result else { return XCTFail("승인되어야 한다: \(result)") }
+        XCTAssertEqual(token, "tok")
+        XCTAssertEqual(user.nickname, "에드")
+        XCTAssertEqual(http.callCount, 4)
+    }
+
+    func testServerErrorIsRetriedToo() async throws {
+        let http = FlakyHTTP(failures: 0, responses: [("{}", 503), pending, approved])
+        guard case .approved = try await waitLogin(http) else { return XCTFail() }
+    }
+
+    func testExpiredStopsAtOnce() async throws {
+        let http = FlakyHTTP(failures: 1, responses: [(#"{"error":"login_expired"}"#, 404)])
+        guard case .expired = try await waitLogin(http) else { return XCTFail() }
+        XCTAssertEqual(http.callCount, 2)
+    }
+
+    func testGivesUpAfterTooManyConsecutiveFailures() async {
+        let http = FlakyHTTP(failures: 100, responses: [pending])
+        do {
+            _ = try await waitLogin(http, maxFailures: 3)
+            XCTFail("오류여야 한다")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+            XCTAssertEqual(http.callCount, 3)
+        }
+    }
+
+    func testNonTransientErrorsAreNotRetried() async {
+        let http = FlakyHTTP(failures: 5, error: URLError(.badURL), responses: [pending])
+        do {
+            _ = try await waitLogin(http)
+            XCTFail("오류여야 한다")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .badURL)
+            XCTAssertEqual(http.callCount, 1)
+        }
+    }
+
+    func testStopsAtDeadline() async throws {
+        let http = FlakyHTTP(failures: 0, responses: [pending])
+        // 시계를 한 번 부를 때마다 100초씩 흐르게: 600초 마감이면 몇 번 묻고 만료로 끝난다
+        final class Clock: @unchecked Sendable { var t = Date(timeIntervalSince1970: 0); let lock = NSLock()
+            func tick() -> Date { lock.lock(); defer { lock.unlock() }; t = t.addingTimeInterval(100); return t } }
+        let clock = Clock()
+        let result = try await AuthClient(baseURL: base, http: http).waitForApproval(loginId: "abc", timeout: 600, interval: 0, sleep: { _ in }, now: { clock.tick() })
+        guard case .expired = result else { return XCTFail() }
+        XCTAssertGreaterThan(http.callCount, 0)
+        XCTAssertLessThan(http.callCount, 10)
+    }
+}
