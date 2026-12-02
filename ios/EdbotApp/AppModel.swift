@@ -628,24 +628,16 @@ final class AppModel {
                 guard let loginURL = URL(string: start.loginUrl) else { throw ApiError.badResponse }
                 self?.loginURLToOpen = loginURL
                 self?.message = "브라우저에서 로그인한 뒤 '로그인 확인'을 눌러 주세요."
-                let deadline = Date().addingTimeInterval(TimeInterval(max(30, start.expiresInSeconds)))
-                while Date() < deadline, !Task.isCancelled {
-                    try await Task.sleep(nanoseconds: 2_000_000_000)
-                    switch try await auth.poll(loginId: start.loginId) {
-                    case .pending:
-                        continue
-                    case .expired:
-                        self?.message = "로그인 시간이 지났어요. 다시 눌러 주세요."
-                        return
-                    case let .approved(token, user):
-                        self?.tokens.save(token)
-                        self?.authToken = token
-                        self?.user = user
-                        self?.message = nil
-                        return
-                    }
+                // 브라우저에 다녀오는 동안 iOS 가 앱을 멈추고 연결을 끊는다: 돌아온 뒤의 일시적인 네트워크 오류는 다시 시도한다
+                switch try await auth.waitForApproval(loginId: start.loginId, timeout: TimeInterval(max(30, start.expiresInSeconds))) {
+                case .pending, .expired:
+                    self?.message = "로그인 시간이 지났어요. 다시 눌러 주세요."
+                case let .approved(token, user):
+                    self?.tokens.save(token)
+                    self?.authToken = token
+                    self?.user = user
+                    self?.message = nil
                 }
-                if !Task.isCancelled { self?.message = "로그인 시간이 지났어요. 다시 눌러 주세요." }
             } catch is CancellationError {
             } catch {
                 self?.message = "로그인할 수 없어요: \(error.localizedDescription)"

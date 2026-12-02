@@ -74,6 +74,57 @@ public struct AuthClient: Sendable {
         return .approved(token: token, user: user)
     }
 
+    /// 앱이 브라우저로 나갔다 돌아오면 iOS 가 그동안 앱을 멈추고 연결을 끊는다. 돌아온 첫 요청이
+    /// "The network connection was lost"(-1005) 같은 오류로 실패하는 일이 흔해서, 이런 일시적인 오류는 다시 시도해도 된다.
+    public static func isTransient(_ error: Error) -> Bool {
+        if let url = error as? URLError {
+            switch url.code {
+            case .networkConnectionLost, .timedOut, .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost,
+                 .dnsLookupFailed, .dataNotAllowed, .secureConnectionFailed, .resourceUnavailable:
+                return true
+            default:
+                return false
+            }
+        }
+        if case let ApiError.status(code) = error { return code >= 500 }
+        return false
+    }
+
+    /// 브라우저에서 승인할 때까지 기다린다. 승인되면 `.approved`, 만료되었거나 시간이 다 되면 `.expired`.
+    /// 일시적인 네트워크 오류(isTransient)는 계속 다시 시도하고, 연달아 maxFailures 번 실패하면 그 오류를 던진다.
+    /// 앱이 멈춰 있던 동안 시간이 흘러도 마감(timeout)은 지킨다. 취소되면 CancellationError.
+    public func waitForApproval(
+        loginId: String,
+        timeout: TimeInterval,
+        interval: TimeInterval = 2,
+        maxFailures: Int = 30,
+        sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+        now: @Sendable () -> Date = { Date() }
+    ) async throws -> LoginPoll {
+        let deadline = now().addingTimeInterval(timeout)
+        var failures = 0
+        while now() < deadline {
+            try Task.checkCancellation()
+            try await sleep(interval)
+            do {
+                switch try await poll(loginId: loginId) {
+                case .pending:
+                    failures = 0
+                case .expired:
+                    return .expired
+                case let .approved(token, user):
+                    return .approved(token: token, user: user)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failures += 1
+                guard Self.isTransient(error), failures < maxFailures else { throw error }
+            }
+        }
+        return .expired
+    }
+
     private struct MeBody: Decodable { let user: AuthUser }
 
     /// 토큰이 아직 유효한지 확인하고 사용자를 돌려준다. 만료되었으면 nil.
