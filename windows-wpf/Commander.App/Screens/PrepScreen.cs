@@ -59,13 +59,13 @@ public sealed class PrepScreen : Screen
                 ? $"지난 라운드 {last.Round}: {outcome} · 승수 {mine} : {theirs} ({t}승 먼저)"
                 : $"지난 라운드 {last.Round}: {outcome}";
         }
-        if (text is not null) Add(Ui.Txt(text, 13, color, FontWeights.SemiBold, TextAlignment.Center), 12, 72, 1256);
+        if (text is not null) Add(Ui.Txt(text, 13, color, FontWeights.SemiBold, TextAlignment.Center), 12, 684, 1256);
     }
 
     // ---- 왼쪽: 시너지 ----
     private void AddTraits(ChessSelfSnapshot me)
     {
-        var col = new StackPanel { Width = 150 };
+        var col = new StackPanel { Width = 136 };
         col.Children.Add(Ui.Txt("시너지", 13, Theme.Muted, FontWeights.SemiBold));
         if (me.Synergies.Length == 0) col.Children.Add(Ui.Txt("같은 기물 2명 이상을 올리면 보너스", 11, Theme.Muted));
         foreach (var id in me.Synergies)

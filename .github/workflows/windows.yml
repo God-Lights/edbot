@@ -1,7 +1,7 @@
 name: Windows
 
 # 윈도우 게임 앱(windows-wpf/): C# WPF 네이티브 앱. 서버를 고르고 게임을 하는 클라이언트다 (서버는 commander-server-windows.exe 가 맡는다).
-# - windows/ 를 바꾸는 PR: 단위 시험, 설치 파일 빌드, 빌드된 앱을 한 번 띄워 화면이 그려지는지 점검
+# - windows-wpf/ 를 바꾸는 PR: Core 시험(로컬 서버 봇 판 포함), 단일 파일 게시, 화면 점검(--smoke 로 PNG 저장), Inno Setup 설치 파일
 # - Actions 탭 > Windows > Run workflow 에서 버전(예: 0.1.0)을 적고 실행하거나 태그 windows-vX.Y.Z 를 올리면 릴리스에 올린다
 # 코드 서명은 하지 않는다: 처음 실행할 때 Windows SmartScreen 이 "알 수 없는 게시자" 경고를 띄운다 ("추가 정보" > "실행").
 on:

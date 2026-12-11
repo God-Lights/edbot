@@ -115,7 +115,7 @@ iOS 화면은 이 환경에서 실행할 수 없으므로, 먼저 CI에서 시�
 - [ ] (나중) 새 문의가 오면 알림 (지금은 관리자 페이지를 열어 둬야 10초마다 보인다)
 - [x] 설치 안내 페이지 `/install.html` (브라우저, iPad·iPhone SideStore·Sideloadly, 안드로이드 APK(늘 최신 링크), 내 서버 열기, 문제 해결). 로비와 서버 첫 화면에 링크
 - [x] 로컬 서버 실행파일 공개 다운로드: Actions **Server release** → Run workflow 에서 버전을 적으면 점검(윈도우·맥·우분투) 뒤 릴리스 `server-vX.Y.Z`에 윈도우·맥(애플 실리콘·인텔)·리눅스·.deb·iPad 서버 앱을 올린다
-- [x] 윈도우 게임 앱 `windows/` (Electron): 서버 고르기·같은 와이파이 찾기·최근 서버·`commander://` 링크·새 버전 안내. Actions **Windows** 에서 설치형·포터블 `.exe` 를 릴리스 `windows-vX.Y.Z` 에 올리고, 설치 안내 페이지는 `windows-latest` 링크를 쓴다. 코드 서명 없음(SmartScreen 경고)
+- [x] 윈도우 게임 앱 `windows-wpf/` (C# WPF 네이티브, 웹뷰 아님. 0.1.x 는 Electron 이었다): 서버 고르기·같은 와이파이 찾기·최근 서버·`commander://` 링크·새 버전 안내. Actions **Windows** 에서 설치형·포터블 `.exe` 를 릴리스 `windows-vX.Y.Z` 에 올리고, 설치 안내 페이지는 `windows-latest` 링크를 쓴다. 코드 서명 없음(SmartScreen 경고). 아직 없는 것: 가이드·랭킹·다시보기·팩 리소스·소리·끌어 놓기·진화 화면
 - [x] 서버 릴리스: server-v0.1.0 → v0.1.2 (윈도우·맥·리눅스·.deb·iPhone·iPad 서버 앱)
 
 ## 5. 검토 중 · 보류 (아직 안 정함)
