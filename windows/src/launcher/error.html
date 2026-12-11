@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'">
+<title>COMMANDER</title>
+<link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+<main class="err">
+  <img src="logo.png" alt="" width="72" height="72">
+  <h1>서버에 연결할 수 없어요</h1>
+  <p id="url" class="sub"></p>
+  <p id="desc" class="hint"></p>
+  <p class="actions">
+    <button id="retry" class="gold inline" type="button">다시 시도</button>
+  </p>
+  <p><button id="back" class="link" type="button">서버 목록으로</button></p>
+</main>
+<script src="error.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+appId: com.officialgl.commander.desktop
+productName: COMMANDER
+copyright: God-Lights
+directories:
+  output: dist
+  buildResources: build
+files:
+  - src/**/*
+  - package.json
+  - "!**/*.test.js"
+asar: true
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: COMMANDER
+  language: "1042"
+  artifactName: COMMANDER-Setup-${version}.exe
+portable:
+  artifactName: COMMANDER-${version}-portable.exe
+protocols:
+  - name: COMMANDER
+    schemes: [commander]

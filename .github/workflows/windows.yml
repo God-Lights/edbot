@@ -1,0 +1,166 @@
+name: Windows
+
+# 윈도우 게임 앱(windows/): Electron. 서버를 고르고 게임 화면을 여는 클라이언트다 (서버는 commander-server-windows.exe 가 맡는다).
+# - windows/ 를 바꾸는 PR: 단위 시험, 설치 파일 빌드, 빌드된 앱을 한 번 띄워 화면이 그려지는지 점검
+# - Actions 탭 > Windows > Run workflow 에서 버전(예: 0.1.0)을 적고 실행하거나 태그 windows-vX.Y.Z 를 올리면 릴리스에 올린다
+# 코드 서명은 하지 않는다: 처음 실행할 때 Windows SmartScreen 이 "알 수 없는 게시자" 경고를 띄운다 ("추가 정보" > "실행").
+on:
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+      - ".github/scripts/windows-latest.sh"
+  push:
+    tags: ["windows-v*"]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "릴리스로 올릴 버전 (예: 0.1.0). 비우면 릴리스 없이 빌드만 한다."
+        required: false
+        default: ""
+      test_build:
+        description: "시험판: 어느 브랜치에서나 프리릴리스(windows-test-번호)로 올린다. 정식 릴리스와 따로다."
+        type: boolean
+        required: false
+        default: false
+      refresh_latest:
+        description: "빌드 없이 '늘 최신' 링크(릴리스 windows-latest)만 가장 새 정식판으로 다시 맞춘다."
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write # 릴리스에 올리려고
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 설치 안내의 '늘 최신' 링크: 릴리스 windows-latest 의 COMMANDER-Setup.exe / COMMANDER-portable.exe (버전 없는 이름)
+  latest-link:
+    name: 최신 링크 맞추기
+    if: github.event.inputs.refresh_latest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: windows-latest 를 가장 새 정식판으로
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/windows-latest.sh
+
+  build:
+    name: 시험과 설치 파일 빌드
+    if: github.event.inputs.refresh_latest != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: 버전 정하기
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.release_version }}
+          TEST_BUILD: ${{ github.event.inputs.test_build }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=""
+          if [[ "${TEST_BUILD}" == "true" ]]; then
+            # 시험판: 버전 이름에 실행 번호를 붙인다 (0.0.번호). 정식판은 항상 이보다 높다
+            echo "release=" >> "$GITHUB_OUTPUT"
+            echo "test=1" >> "$GITHUB_OUTPUT"
+            echo "name=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/windows-v* ]]; then
+            release="${GITHUB_REF_NAME#windows-v}"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            release="${INPUT_VERSION#v}"
+            if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+              echo "::error::릴리스는 main 브랜치에서만 만들 수 있다. (현재: ${GITHUB_REF_NAME})"; exit 1
+            fi
+            if gh release view "windows-v${release}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "::error::이미 있는 릴리스다: windows-v${release}"; exit 1
+            fi
+          fi
+          if [[ -n "$release" && ! "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::버전은 0.1.0 같은 형식이어야 한다. (입력: ${release})"; exit 1
+          fi
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+          echo "name=${release:-0.0.0}" >> "$GITHUB_OUTPUT"
+
+      - name: 버전 넣기
+        shell: bash
+        run: npm pkg set version="${{ steps.version.outputs.name }}"
+
+      - run: npm ci
+      - name: 단위 시험
+        run: npm test
+
+      - name: 설치 파일 만들기 (설치형 + 포터블)
+        run: npm run dist
+
+      - name: 만들어진 파일
+        shell: bash
+        run: |
+          ls -lh dist/*.exe
+          for f in "COMMANDER-Setup-${{ steps.version.outputs.name }}.exe" "COMMANDER-${{ steps.version.outputs.name }}-portable.exe"; do
+            [ -s "dist/$f" ] || { echo "없다: $f"; exit 1; }
+          done
+
+      # 빌드된 앱을 한 번 띄워서 런처 화면이 그려지는지 본다 (창이 안 뜨거나 스크립트가 깨지면 여기서 걸린다)
+      - name: 앱 띄워 점검
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "smoke.json"
+          $env:COMMANDER_SMOKE = "1"
+          $env:COMMANDER_SMOKE_OUT = $out
+          $env:COMMANDER_USER_DATA = Join-Path $env:RUNNER_TEMP "commander-smoke-data"
+          $p = Start-Process -FilePath "dist/win-unpacked/COMMANDER.exe" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "점검이 끝나지 않았다"; exit 1 }
+          if (Test-Path $out) { Get-Content $out } else { Write-Error "점검 결과 파일이 없다"; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "점검 실패 (종료 코드 $($p.ExitCode))"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: commander-windows
+          path: |
+            windows/dist/COMMANDER-Setup-*.exe
+            windows/dist/COMMANDER-*-portable.exe
+          if-no-files-found: error
+
+      - name: 릴리스에 올리기
+        if: steps.version.outputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.release }}
+        run: |
+          gh release create "windows-v${VERSION}" "dist/COMMANDER-Setup-${VERSION}.exe" "dist/COMMANDER-${VERSION}-portable.exe" \
+            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+            --title "COMMANDER Windows ${VERSION}" \
+            --notes "Windows 10 이상 (64비트). COMMANDER-Setup: 설치형. COMMANDER-portable: 설치 없이 바로 실행. 서버를 골라 게임 화면을 여는 게임 앱이에요 (서버를 이 PC에서 켜려면 commander-server-windows). 코드 서명이 없어서 처음 실행할 때 SmartScreen 경고가 떠요: '추가 정보' 를 누르고 '실행' 을 고르세요."
+          # 설치 안내의 '늘 최신' 링크도 이 버전으로
+          bash ../.github/scripts/windows-latest.sh "${VERSION}"
+
+      - name: 시험판 올리기 (프리릴리스)
+        if: steps.version.outputs.test == '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          tag="windows-test-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" "dist/COMMANDER-Setup-${NAME}.exe" "dist/COMMANDER-${NAME}-portable.exe" \
+            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease \
+            --title "COMMANDER Windows 시험판 #${GITHUB_RUN_NUMBER}" \
+            --notes "시험판 (${GITHUB_REF_NAME} 브랜치, ${GITHUB_SHA:0:7}). 코드 서명이 없어서 처음 실행할 때 SmartScreen 경고가 떠요: '추가 정보' > '실행'."
