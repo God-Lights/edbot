@@ -9,3 +9,6 @@ ios-server/App/Resources/engine.js
 ios-server/App/Info.plist
 ios-server/*.xcodeproj/
 ios-server/build/
+windows-wpf/**/bin/
+windows-wpf/**/obj/
+windows-wpf/publish/
