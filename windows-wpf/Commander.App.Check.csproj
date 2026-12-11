@@ -1,0 +1,26 @@
+<!-- 리눅스에서 WPF 코드를 컴파일만 확인하는 용도(실행은 못 한다). 진짜 빌드는 Commander.App/Commander.App.csproj (윈도우). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Commander.App</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CA1416;CS8981</NoWarn>
+    <WpfRef>$(NuGetPackageRoot)microsoft.windowsdesktop.app.ref/8.0.34/ref/net8.0/</WpfRef>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Commander.App/**/*.cs" />
+    <Using Remove="System.IO" />
+    <Using Remove="System.Net.Http" />
+    <ProjectReference Include="Commander.Core/Commander.Core.csproj" />
+    <PackageReference Include="Zeroconf" Version="3.7.16" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageDownload Include="Microsoft.WindowsDesktop.App.Ref" Version="[8.0.34]" />
+    <Reference Include="$(WpfRef)PresentationCore.dll" />
+    <Reference Include="$(WpfRef)PresentationFramework.dll" />
+    <Reference Include="$(WpfRef)WindowsBase.dll" />
+    <Reference Include="$(WpfRef)System.Xaml.dll" />
+  </ItemGroup>
+</Project>

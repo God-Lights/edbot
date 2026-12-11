@@ -1,13 +1,13 @@
 name: Windows
 
-# 윈도우 게임 앱(windows/): Electron. 서버를 고르고 게임 화면을 여는 클라이언트다 (서버는 commander-server-windows.exe 가 맡는다).
-# - windows/ 를 바꾸는 PR: 단위 시험, 설치 파일 빌드, 빌드된 앱을 한 번 띄워 화면이 그려지는지 점검
+# 윈도우 게임 앱(windows-wpf/): C# WPF 네이티브 앱. 서버를 고르고 게임을 하는 클라이언트다 (서버는 commander-server-windows.exe 가 맡는다).
+# - windows-wpf/ 를 바꾸는 PR: Core 시험(로컬 서버 봇 판 포함), 단일 파일 게시, 화면 점검(--smoke 로 PNG 저장), Inno Setup 설치 파일
 # - Actions 탭 > Windows > Run workflow 에서 버전(예: 0.1.0)을 적고 실행하거나 태그 windows-vX.Y.Z 를 올리면 릴리스에 올린다
 # 코드 서명은 하지 않는다: 처음 실행할 때 Windows SmartScreen 이 "알 수 없는 게시자" 경고를 띄운다 ("추가 정보" > "실행").
 on:
   pull_request:
     paths:
-      - "windows/**"
+      - "windows-wpf/**"
       - ".github/workflows/windows.yml"
       - ".github/scripts/windows-latest.sh"
   push:
@@ -49,21 +49,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/windows-latest.sh
 
+  # 서버와 같은 말을 하는지: Core 단위 시험 + 실제 로컬 서버의 봇 방에 붙어 한 판 돌려 보기
+  core-tests:
+    name: Core 시험 (서버 연동 포함)
+    if: github.event.inputs.refresh_latest != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: 로컬 서버 켜기
+        working-directory: local-server
+        run: |
+          bun install --frozen-lockfile
+          bun --preload ./src/runtime/plugin.ts src/main.ts --port 8806 --web ../web --data "$RUNNER_TEMP/core-data" --no-discovery &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8806/api/server >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8806/api/server
+      - name: 시험
+        working-directory: windows-wpf
+        env:
+          COMMANDER_TEST_SERVER: http://127.0.0.1:8806
+        run: dotnet test Commander.Core.Tests/Commander.Core.Tests.csproj --logger "console;verbosity=normal"
+
   build:
-    name: 시험과 설치 파일 빌드
+    name: 앱과 설치 파일 빌드
     if: github.event.inputs.refresh_latest != 'true'
     runs-on: windows-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: windows
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: windows/package-lock.json
+          dotnet-version: 8.0.x
 
       - name: 버전 정하기
         id: version
@@ -98,44 +120,67 @@ jobs:
           echo "release=${release}" >> "$GITHUB_OUTPUT"
           echo "name=${release:-0.0.0}" >> "$GITHUB_OUTPUT"
 
-      - name: 버전 넣기
-        shell: bash
-        run: npm pkg set version="${{ steps.version.outputs.name }}"
+      - name: 단위 시험 (서버 없이)
+        run: dotnet test windows-wpf/Commander.Core.Tests/Commander.Core.Tests.csproj
 
-      - run: npm ci
-      - name: 단위 시험
-        run: npm test
+      - name: "앱 만들기 (포터블, 한 파일에 .NET 이 들어 있다)"
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.name }}"
+          dotnet publish windows-wpf/Commander.App/Commander.App.csproj -c Release -r win-x64 --self-contained `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:Version=$v -o windows-wpf/publish
+          New-Item -ItemType Directory -Force windows-wpf/dist | Out-Null
+          Copy-Item windows-wpf/publish/COMMANDER.exe "windows-wpf/dist/COMMANDER-$v-portable.exe"
 
-      - name: 설치 파일 만들기 (설치형 + 포터블)
-        run: npm run dist
+      # 빌드된 앱을 띄워서 모든 화면이 실제로 그려지는지 본다 (그림으로 저장해서 올린다)
+      - name: 화면 점검 (그림 저장)
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD "windows-wpf/smoke"
+          $p = Start-Process -FilePath "windows-wpf/publish/COMMANDER.exe" -ArgumentList "--smoke", $out -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Error "점검이 끝나지 않았다"; exit 1 }
+          Get-ChildItem $out | Format-Table Name, Length
+          $names = "1-launcher","2-home","3-prep","4-combat","5-result"
+          foreach ($n in $names) {
+            $f = Join-Path $out "$n.png"
+            if (-not (Test-Path $f)) { Write-Error "그림이 없다: $n"; exit 1 }
+            if ((Get-Item $f).Length -lt 15000) { Write-Error "그림이 거의 비어 있다: $n"; exit 1 }
+          }
+          if ($p.ExitCode -ne 0) { Write-Error "점검 실패 (종료 코드 $($p.ExitCode))"; exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: commander-screens
+          path: windows-wpf/smoke/*.png
+          if-no-files-found: error
+
+      - name: 설치 파일 만들기 (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $kr = Join-Path (Split-Path $iscc) "Languages\Korean.isl"
+          $defs = @("/DAppVersion=${{ steps.version.outputs.name }}", "/DSourceExe=$PWD\windows-wpf\publish\COMMANDER.exe", "/DOutDir=$PWD\windows-wpf\dist")
+          if (Test-Path $kr) { $defs += "/DKOREAN=1" } else { Write-Host "Korean.isl 이 없어서 영어 설치 화면으로 만든다" }
+          & $iscc @defs windows-wpf/installer/commander.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: 만들어진 파일
         shell: bash
         run: |
-          ls -lh dist/*.exe
+          ls -lh windows-wpf/dist/*.exe
           for f in "COMMANDER-Setup-${{ steps.version.outputs.name }}.exe" "COMMANDER-${{ steps.version.outputs.name }}-portable.exe"; do
-            [ -s "dist/$f" ] || { echo "없다: $f"; exit 1; }
+            [ -s "windows-wpf/dist/$f" ] || { echo "없다: $f"; exit 1; }
           done
-
-      # 빌드된 앱을 한 번 띄워서 런처 화면이 그려지는지 본다 (창이 안 뜨거나 스크립트가 깨지면 여기서 걸린다)
-      - name: 앱 띄워 점검
-        shell: pwsh
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP "smoke.json"
-          $env:COMMANDER_SMOKE = "1"
-          $env:COMMANDER_SMOKE_OUT = $out
-          $env:COMMANDER_USER_DATA = Join-Path $env:RUNNER_TEMP "commander-smoke-data"
-          $p = Start-Process -FilePath "dist/win-unpacked/COMMANDER.exe" -PassThru
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "점검이 끝나지 않았다"; exit 1 }
-          if (Test-Path $out) { Get-Content $out } else { Write-Error "점검 결과 파일이 없다"; exit 1 }
-          if ($p.ExitCode -ne 0) { Write-Error "점검 실패 (종료 코드 $($p.ExitCode))"; exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:
           name: commander-windows
           path: |
-            windows/dist/COMMANDER-Setup-*.exe
-            windows/dist/COMMANDER-*-portable.exe
+            windows-wpf/dist/COMMANDER-Setup-*.exe
+            windows-wpf/dist/COMMANDER-*-portable.exe
           if-no-files-found: error
 
       - name: 릴리스에 올리기
@@ -145,12 +190,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.release }}
         run: |
-          gh release create "windows-v${VERSION}" "dist/COMMANDER-Setup-${VERSION}.exe" "dist/COMMANDER-${VERSION}-portable.exe" \
+          gh release create "windows-v${VERSION}" "windows-wpf/dist/COMMANDER-Setup-${VERSION}.exe" "windows-wpf/dist/COMMANDER-${VERSION}-portable.exe" \
             --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
             --title "COMMANDER Windows ${VERSION}" \
-            --notes "Windows 10 이상 (64비트). COMMANDER-Setup: 설치형. COMMANDER-portable: 설치 없이 바로 실행. 서버를 골라 게임 화면을 여는 게임 앱이에요 (서버를 이 PC에서 켜려면 commander-server-windows). 코드 서명이 없어서 처음 실행할 때 SmartScreen 경고가 떠요: '추가 정보' 를 누르고 '실행' 을 고르세요."
+            --notes "Windows 10 이상 (64비트). COMMANDER-Setup: 설치형. COMMANDER-portable: 설치 없이 바로 실행. C# 으로 만든 네이티브 게임 앱이에요 (서버를 이 PC에서 켜려면 commander-server-windows). 코드 서명이 없어서 처음 실행할 때 SmartScreen 경고가 떠요: '추가 정보' 를 누르고 '실행' 을 고르세요."
           # 설치 안내의 '늘 최신' 링크도 이 버전으로
-          bash ../.github/scripts/windows-latest.sh "${VERSION}"
+          bash .github/scripts/windows-latest.sh "${VERSION}"
 
       - name: 시험판 올리기 (프리릴리스)
         if: steps.version.outputs.test == '1'
@@ -160,7 +205,7 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
         run: |
           tag="windows-test-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" "dist/COMMANDER-Setup-${NAME}.exe" "dist/COMMANDER-${NAME}-portable.exe" \
+          gh release create "$tag" "windows-wpf/dist/COMMANDER-Setup-${NAME}.exe" "windows-wpf/dist/COMMANDER-${NAME}-portable.exe" \
             --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --prerelease \
             --title "COMMANDER Windows 시험판 #${GITHUB_RUN_NUMBER}" \
             --notes "시험판 (${GITHUB_REF_NAME} 브랜치, ${GITHUB_SHA:0:7}). 코드 서명이 없어서 처음 실행할 때 SmartScreen 경고가 떠요: '추가 정보' > '실행'."
