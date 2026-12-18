@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Commander.App</RootNamespace>
+    <AssemblyName>COMMANDER</AssemblyName>
+    <StartupObject>Commander.App.Program</StartupObject>
+    <ApplicationIcon>Assets/app.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Commander.Core/Commander.Core.csproj" />
+    <PackageReference Include="Zeroconf" Version="3.7.16" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <Resource Include="Assets/**/*.png" />
+    <Resource Include="Assets/demo/*.json" />
+  </ItemGroup>
+</Project>
